@@ -1,0 +1,1119 @@
+
+import { useState } from "react";
+import {
+  UtensilsCrossed,
+  ShoppingBag,
+  Search,
+  MessageCircle,
+  MapPin,
+  Sparkles,
+  ArrowRight,
+  Star,
+  Clock,
+  ChevronDown,
+  X,
+  Plus,
+  Minus,
+  Trash2,
+} from "lucide-react";
+import "./App.css";
+
+const API_URL = "http://127.0.0.1:8000";
+
+function App() {
+  const [token, setToken] = useState("");
+  const [city, setCity] = useState("Hyderabad");
+  const [budget, setBudget] = useState(500);
+  const [diet, setDiet] = useState("veg");
+
+  const [loggedIn, setLoggedIn] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [userProfile, setUserProfile] = useState(null);
+
+  const [restaurants, setRestaurants] = useState([]);
+  const [restaurantLoading, setRestaurantLoading] = useState(false);
+  const [restaurantError, setRestaurantError] = useState("");
+
+  const [selectedRestaurant, setSelectedRestaurant] = useState(null);
+  const [menu, setMenu] = useState([]);
+  const [menuLoading, setMenuLoading] = useState(false);
+  const [menuError, setMenuError] = useState("");
+
+  const [cart, setCart] = useState(null);
+  const [cartOpen, setCartOpen] = useState(false);
+  const [cartLoading, setCartLoading] = useState(false);
+  const [cartError, setCartError] = useState("");
+  const [cartMessage, setCartMessage] = useState("");
+
+  const [orderPreview, setOrderPreview] = useState(null);
+  const [orderLoading, setOrderLoading] = useState(false);
+  const [orderError, setOrderError] = useState("");
+  const [orderSuccess, setOrderSuccess] = useState(null);
+  const [confirmHighValue, setConfirmHighValue] = useState(false);
+
+  const [orders, setOrders] = useState([]);
+  const [ordersOpen, setOrdersOpen] = useState(false);
+  const [ordersLoading, setOrdersLoading] = useState(false);
+  const [trackingOrder, setTrackingOrder] = useState(null);
+
+  const authHeaders = () => ({
+    Authorization: `Bearer ${token.trim()}`,
+    "Content-Type": "application/json",
+  });
+
+  const readResponse = async (response) => {
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(
+        typeof data.detail === "string"
+          ? data.detail
+          : "Something went wrong. Please try again."
+      );
+    }
+
+    return data;
+  };
+
+  const fetchCart = async () => {
+    setCartLoading(true);
+    setCartError("");
+
+    try {
+      const response = await fetch(`${API_URL}/api/cart`, {
+        headers: authHeaders(),
+      });
+
+      const data = await readResponse(response);
+      setCart(data);
+    } catch (err) {
+      setCartError(err.message || "Unable to load cart.");
+    } finally {
+      setCartLoading(false);
+    }
+  };
+
+  const handleContinue = async () => {
+    setLoading(true);
+    setError("");
+    setRestaurantError("");
+    setRestaurants([]);
+    setLoggedIn(false);
+    setUserProfile(null);
+    setSelectedRestaurant(null);
+
+    try {
+      const response = await fetch(`${API_URL}/api/me`, {
+        headers: authHeaders(),
+      });
+
+      const data = await readResponse(response);
+
+      setUserProfile(data);
+      setLoggedIn(true);
+
+      await Promise.all([
+        fetchRestaurants(data.city),
+        fetchCart(),
+      ]);
+    } catch (err) {
+      setError(err.message || "Unable to connect to Twiggy Genie backend.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const fetchRestaurants = async (selectedCity = city) => {
+    setRestaurantLoading(true);
+    setRestaurantError("");
+    setRestaurants([]);
+    setSelectedRestaurant(null);
+
+    try {
+      const params = new URLSearchParams({
+        city: selectedCity,
+        max_dish_price: String(budget),
+      });
+
+      const response = await fetch(
+        `${API_URL}/api/restaurants?${params.toString()}`,
+        {
+          headers: authHeaders(),
+        }
+      );
+
+      const data = await readResponse(response);
+      setRestaurants(data.restaurants || []);
+    } catch (err) {
+      setRestaurantError(err.message || "Unable to load restaurants.");
+    } finally {
+      setRestaurantLoading(false);
+    }
+  };
+
+  const handleViewMenu = async (restaurant) => {
+    setSelectedRestaurant(restaurant);
+    setMenu([]);
+    setMenuError("");
+    setMenuLoading(true);
+
+    try {
+      const response = await fetch(
+        `${API_URL}/api/restaurants/${encodeURIComponent(
+          restaurant.id
+        )}/menu?max_price=${budget}`,
+        {
+          headers: authHeaders(),
+        }
+      );
+
+      const data = await readResponse(response);
+      setMenu(data.dishes || []);
+    } catch (err) {
+      setMenuError(err.message || "Unable to load this menu.");
+    } finally {
+      setMenuLoading(false);
+    }
+  };
+
+  const handleAddToCart = async (dish) => {
+    setOrderPreview(null);
+    setOrderError("");
+    setCartError("");
+    setCartMessage("");
+
+    try {
+      const response = await fetch(`${API_URL}/api/cart/items`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({
+          dish_id: dish.id,
+          quantity: 1,
+        }),
+      });
+
+      const data = await readResponse(response);
+
+      setCart(data);
+      setCartMessage(`${dish.name} added to your cart!`);
+    } catch (err) {
+      setCartError(err.message || "Unable to add dish to cart.");
+      setCartOpen(true);
+    }
+  };
+
+  const handleUpdateQuantity = async (item, quantity) => {
+    setOrderPreview(null);
+    setOrderError("");
+    if (quantity < 1) {
+      return handleRemoveItem(item.cart_item_id);
+    }
+
+    setCartError("");
+    setCartMessage("");
+
+    try {
+      const response = await fetch(
+        `${API_URL}/api/cart/items/${item.cart_item_id}`,
+        {
+          method: "PATCH",
+          headers: authHeaders(),
+          body: JSON.stringify({ quantity }),
+        }
+      );
+
+      const data = await readResponse(response);
+      setCart(data);
+    } catch (err) {
+      setCartError(err.message || "Unable to update quantity.");
+    }
+  };
+
+  const handleRemoveItem = async (cartItemId) => {
+    setOrderPreview(null);
+    setOrderError("");
+    setCartError("");
+    setCartMessage("");
+
+    try {
+      const response = await fetch(
+        `${API_URL}/api/cart/items/${cartItemId}`,
+        {
+          method: "DELETE",
+          headers: authHeaders(),
+        }
+      );
+
+      const data = await readResponse(response);
+      setCart(data);
+    } catch (err) {
+      setCartError(err.message || "Unable to remove item.");
+    }
+  };
+
+  const handleClearCart = async () => {
+    setOrderPreview(null);
+    setOrderError("");
+    setCartError("");
+    setCartMessage("");
+
+    try {
+      const response = await fetch(`${API_URL}/api/cart`, {
+        method: "DELETE",
+        headers: authHeaders(),
+      });
+
+      const data = await readResponse(response);
+      setCart(data);
+    } catch (err) {
+      setCartError(err.message || "Unable to clear cart.");
+    }
+  };
+
+  const handlePreviewOrder = async () => {
+    setOrderLoading(true);
+    setOrderError("");
+    setOrderSuccess(null);
+    setConfirmHighValue(false);
+
+    try {
+      const response = await fetch(`${API_URL}/api/orders/preview`, {
+        method: "POST",
+        headers: authHeaders(),
+      });
+
+      const data = await readResponse(response);
+      setOrderPreview(data);
+    } catch (err) {
+      setOrderPreview(null);
+      setOrderError(err.message || "Unable to preview your order.");
+    } finally {
+      setOrderLoading(false);
+    }
+  };
+
+  const handlePlaceOrder = async () => {
+    if (!orderPreview?.confirmation_id) {
+      setOrderError("Please preview your order again before confirming.");
+      return;
+    }
+
+    if (
+      orderPreview.high_value_confirmation_required &&
+      !confirmHighValue
+    ) {
+      setOrderError("Please confirm that you want to place this order above ₹2,000.");
+      return;
+    }
+
+    setOrderLoading(true);
+    setOrderError("");
+
+    try {
+      const response = await fetch(`${API_URL}/api/orders/place`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({
+          confirmation_id: orderPreview.confirmation_id,
+          confirm_high_value: confirmHighValue,
+        }),
+      });
+
+      const data = await readResponse(response);
+      setOrderSuccess(data);
+      setOrderPreview(null);
+      setConfirmHighValue(false);
+      setTrackingOrder(data);
+      await fetchCart();
+    } catch (err) {
+      setOrderError(err.message || "Unable to place your order.");
+    } finally {
+      setOrderLoading(false);
+    }
+  };
+
+  const handleFetchOrders = async () => {
+    setOrdersLoading(true);
+    setOrderError("");
+    setOrdersOpen(true);
+
+    try {
+      const response = await fetch(`${API_URL}/api/orders`, {
+        headers: authHeaders(),
+      });
+
+      const data = await readResponse(response);
+      setOrders(data.orders || []);
+    } catch (err) {
+      setOrderError(err.message || "Unable to load your order history.");
+    } finally {
+      setOrdersLoading(false);
+    }
+  };
+
+  const handleTrackOrder = async (orderId) => {
+    setOrderLoading(true);
+    setOrderError("");
+
+    try {
+      const response = await fetch(
+        `${API_URL}/api/orders/${encodeURIComponent(orderId)}`,
+        { headers: authHeaders() }
+      );
+
+      const data = await readResponse(response);
+      setTrackingOrder(data);
+    } catch (err) {
+      setOrderError(err.message || "Unable to track this order.");
+    } finally {
+      setOrderLoading(false);
+    }
+  };
+
+  const handleCancelOrder = async (orderId) => {
+    const shouldCancel = window.confirm(
+      `Are you sure you want to cancel order #${orderId}?`
+    );
+
+    if (!shouldCancel) return;
+
+    setOrderLoading(true);
+    setOrderError("");
+
+    try {
+      const response = await fetch(
+        `${API_URL}/api/orders/${encodeURIComponent(orderId)}/cancel`,
+        {
+          method: "POST",
+          headers: authHeaders(),
+        }
+      );
+
+      const data = await readResponse(response);
+      setTrackingOrder(data);
+      setOrderSuccess(data);
+      await handleFetchOrders();
+    } catch (err) {
+      setOrderError(err.message || "Unable to cancel this order.");
+    } finally {
+      setOrderLoading(false);
+    }
+  };
+
+  return (
+    <div className="app">
+      <header className="navbar">
+        <div className="brand">
+          <div className="brand-icon">
+            <UtensilsCrossed size={23} />
+          </div>
+          <span>
+            Twiggy<span className="brand-accent">Genie</span>
+          </span>
+        </div>
+
+        <div className="nav-links">
+          <a href="#home">Home</a>
+          <a href="#restaurants">Restaurants</a>
+          <a href="#genie">Genie AI</a>
+        </div>
+
+        <button
+          className="cart-button"
+          onClick={() => {
+            if (loggedIn) {
+              setCartOpen(true);
+              fetchCart();
+            } else {
+              document.getElementById("genie")?.scrollIntoView({
+                behavior: "smooth",
+              });
+            }
+          }}
+        >
+          <ShoppingBag size={18} />
+          Cart ({cart?.item_count || 0})
+        </button>
+      </header>
+
+      <main>
+        <section className="hero" id="home">
+          <div className="hero-content">
+            <span className="eyebrow">
+              <Sparkles size={15} /> YOUR AI FOOD COMPANION
+            </span>
+
+            <h1>
+              Cravings meet
+              <span> Intelligence.</span>
+            </h1>
+
+            <p>
+              Discover amazing food, find your favourite restaurants
+              and let your personal AI Genie handle your next order.
+            </p>
+
+            <div className="hero-actions">
+              <a href="#restaurants" className="primary-button">
+                Explore food <ArrowRight size={18} />
+              </a>
+
+              <a href="#genie" className="secondary-button">
+                Meet your Genie
+              </a>
+            </div>
+
+            <div className="hero-stats">
+              <div>
+                <strong>120+</strong>
+                <span>Restaurants</span>
+              </div>
+              <div>
+                <strong>3,000+</strong>
+                <span>Dishes</span>
+              </div>
+              <div>
+                <strong>AI</strong>
+                <span>Powered ordering</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="hero-visual">
+            <div className="food-orbit">
+              <div className="food-circle">🍽️</div>
+              <span className="floating-food food-one">🥗</span>
+              <span className="floating-food food-two">🍕</span>
+              <span className="floating-food food-three">🥞</span>
+
+              <div className="floating-card">
+                <Sparkles size={18} />
+                <div>
+                  <strong>Your Genie is ready!</strong>
+                  <span>What are you craving today?</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section className="login-section" id="genie">
+          <div className="section-heading">
+            <span className="eyebrow">GET STARTED</span>
+            <h2>Meet your Genie</h2>
+            <p>Connect your account to begin ordering.</p>
+          </div>
+
+          <div className="setup-card">
+            <div className="setup-icon">
+              <MessageCircle size={25} />
+            </div>
+
+            <h3>Personalise your experience</h3>
+
+            <label>Evaluation token</label>
+            <input
+              type="password"
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              placeholder="Paste your API evaluation token"
+            />
+
+            <label>Your city</label>
+            <div className="input-with-icon">
+              <MapPin size={18} />
+              <input
+                value={city}
+                onChange={(e) => setCity(e.target.value)}
+              />
+            </div>
+
+            <label>Food preference</label>
+            <select
+              value={diet}
+              onChange={(e) => setDiet(e.target.value)}
+            >
+              <option value="veg">Vegetarian</option>
+              <option value="jain">Jain</option>
+              <option value="eggetarian">Eggetarian</option>
+              <option value="nonveg">Non-vegetarian</option>
+            </select>
+
+            <label>Maximum dish price (₹)</label>
+            <input
+              type="number"
+              min="1"
+              value={budget}
+              onChange={(e) => setBudget(Number(e.target.value))}
+            />
+
+            <button
+              className="primary-button full-button"
+              onClick={handleContinue}
+              disabled={!token.trim() || loading || budget <= 0}
+            >
+              {loading ? (
+                "Connecting..."
+              ) : (
+                <>
+                  Continue to Twiggy Genie
+                  <ArrowRight size={18} />
+                </>
+              )}
+            </button>
+
+            {error && <p className="error-message">{error}</p>}
+
+            {loggedIn && userProfile && (
+              <div className="success-message">
+                <strong>Successfully connected!</strong>
+                <p>Welcome to Twiggy Genie.</p>
+                <p>City: {userProfile.city}</p>
+                <p>Diet: {userProfile.diet}</p>
+                <p>Saved budget: ₹{userProfile.budget}</p>
+              </div>
+            )}
+          </div>
+        </section>
+
+        <section className="restaurants-section" id="restaurants">
+          <div className="section-heading">
+            <span className="eyebrow">DISCOVER GREAT FOOD</span>
+            <h2>Restaurants near your cravings.</h2>
+            <p>
+              Explore restaurants and dishes selected using your preferences.
+            </p>
+          </div>
+
+          {loggedIn && (
+            <div className="discovery-toolbar">
+              <div>
+                <strong>{restaurants.length} restaurants found</strong>
+                <span>
+                  {userProfile?.city} · Maximum dish price ₹{budget}
+                </span>
+              </div>
+
+              <button
+                className="secondary-button"
+                onClick={() => fetchRestaurants(userProfile?.city)}
+                disabled={restaurantLoading}
+              >
+                <Search size={17} />
+                Search again
+              </button>
+            </div>
+          )}
+
+          {!loggedIn && (
+            <div className="discovery-placeholder">
+              <Search size={30} />
+              <h3>Your food adventure starts here</h3>
+              <p>Connect your account above to discover restaurants.</p>
+            </div>
+          )}
+
+          {restaurantLoading && (
+            <div className="discovery-placeholder">
+              <div className="loading-spinner" />
+              <h3>Finding restaurants...</h3>
+              <p>Your Genie is searching for matching food.</p>
+            </div>
+          )}
+
+          {restaurantError && (
+            <p className="error-message">{restaurantError}</p>
+          )}
+
+          {loggedIn &&
+            !restaurantLoading &&
+            !restaurantError &&
+            restaurants.length === 0 && (
+              <div className="discovery-placeholder">
+                <Search size={30} />
+                <h3>No matching restaurants found</h3>
+                <p>Try increasing your maximum dish price.</p>
+              </div>
+            )}
+
+          <div className="restaurant-grid">
+            {restaurants.map((restaurant) => (
+              <article className="restaurant-card" key={restaurant.id}>
+                <div className="restaurant-card-top">
+                  <div className="restaurant-icon">
+                    <UtensilsCrossed size={25} />
+                  </div>
+                  <span className="open-label">Open</span>
+                </div>
+
+                <h3>{restaurant.name}</h3>
+                <p className="restaurant-cuisine">{restaurant.cuisine}</p>
+
+                <div className="restaurant-meta">
+                  <span>
+                    <Star size={15} />
+                    {Number(restaurant.rating).toFixed(1)}
+                  </span>
+
+                  {restaurant.delivery_eta_minutes != null && (
+                    <span>
+                      <Clock size={15} />
+                      {restaurant.delivery_eta_minutes} min
+                    </span>
+                  )}
+
+                  {restaurant.distance_km != null && (
+                    <span>{restaurant.distance_km} km</span>
+                  )}
+                </div>
+
+                <div className="matching-dishes">
+                  <strong>Matching dishes</strong>
+
+                  {(restaurant.matching_dishes || [])
+                    .slice(0, 3)
+                    .map((dish) => (
+                      <div className="matching-dish" key={dish.id}>
+                        <span>{dish.name}</span>
+                        <strong>₹{dish.price}</strong>
+                      </div>
+                    ))}
+                </div>
+
+                <button
+                  className="primary-button full-button"
+                  onClick={() => handleViewMenu(restaurant)}
+                >
+                  View full menu <ChevronDown size={17} />
+                </button>
+              </article>
+            ))}
+          </div>
+
+          {selectedRestaurant && (
+            <div className="menu-panel">
+              <div className="menu-panel-heading">
+                <div>
+                  <span className="eyebrow">RESTAURANT MENU</span>
+                  <h2>{selectedRestaurant.name}</h2>
+                  <p>{selectedRestaurant.cuisine}</p>
+                </div>
+
+                <button
+                  className="close-menu-button"
+                  onClick={() => setSelectedRestaurant(null)}
+                  aria-label="Close menu"
+                >
+                  <X size={20} />
+                </button>
+              </div>
+
+              {menuLoading && <p>Loading menu...</p>}
+              {menuError && <p className="error-message">{menuError}</p>}
+
+              {!menuLoading && !menuError && menu.length === 0 && (
+                <p>No matching dishes available at this restaurant.</p>
+              )}
+
+              <div className="menu-dish-list">
+                {menu.map((dish) => (
+                  <div className="menu-dish" key={dish.id}>
+                    <div>
+                      <strong>{dish.name}</strong>
+                      <span>
+                        {dish.veg_type}
+                        {dish.jain_friendly ? " · Jain friendly" : ""}
+                        {" · "}Spice level {dish.spice_level}
+                      </span>
+                      <span>Preparation: {dish.prep_minutes} min</span>
+                    </div>
+
+                    <div className="menu-dish-actions">
+                      <strong>₹{dish.price}</strong>
+                      <button
+                        className="add-cart-button"
+                        onClick={() => handleAddToCart(dish)}
+                      >
+                        <Plus size={15} />
+                        Add
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {cartMessage && (
+                <p className="cart-success-message">{cartMessage}</p>
+              )}
+
+              {cartError && (
+                <p className="error-message">{cartError}</p>
+              )}
+            </div>
+          )}
+        </section>
+
+        <section className="features-section">
+          <div className="section-heading">
+            <span className="eyebrow">WHY TWIGGY GENIE?</span>
+            <h2>Food ordering, reimagined.</h2>
+          </div>
+
+          <div className="feature-grid">
+            <div className="feature-card">
+              <Search size={25} />
+              <h3>Smart discovery</h3>
+              <p>
+                Find restaurants and dishes that match your preferences.
+              </p>
+            </div>
+
+            <div className="feature-card">
+              <Sparkles size={25} />
+              <h3>AI-powered Genie</h3>
+              <p>
+                Chat naturally and let your AI assistant help you order.
+              </p>
+            </div>
+
+            <div className="feature-card">
+              <ShoppingBag size={25} />
+              <h3>Secure ordering</h3>
+              <p>
+                Review your cart and confirm before placing an order.
+              </p>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      {cartOpen && (
+        <div
+          className="cart-overlay"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setCartOpen(false);
+            }
+          }}
+        >
+          <aside className="cart-panel">
+            <div className="cart-panel-heading">
+              <div>
+                <span className="eyebrow">YOUR ORDER</span>
+                <h2>Shopping cart</h2>
+              </div>
+
+              <button
+                className="close-menu-button"
+                onClick={() => setCartOpen(false)}
+                aria-label="Close cart"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {cartLoading && <p>Loading your cart...</p>}
+
+            {cartError && (
+              <p className="error-message">{cartError}</p>
+            )}
+
+            {!cartLoading && cart && cart.items.length === 0 && (
+              <div className="empty-cart">
+                <ShoppingBag size={38} />
+                <h3>Your cart is empty</h3>
+                <p>Explore restaurants and add your favourite dishes.</p>
+              </div>
+            )}
+
+            {!cartLoading && cart && cart.items.length > 0 && (
+              <>
+                <div className="cart-restaurant">
+                  <UtensilsCrossed size={17} />
+                  <span>Restaurant ID: {cart.restaurant_id}</span>
+                </div>
+
+                <div className="cart-items">
+                  {cart.items.map((item) => (
+                    <div className="cart-item" key={item.cart_item_id}>
+                      <div className="cart-item-info">
+                        <strong>{item.name}</strong>
+                        <span>₹{item.unit_price} each</span>
+                        <span>Line total: ₹{item.line_total}</span>
+                      </div>
+
+                      <div className="cart-item-controls">
+                        <div className="quantity-control">
+                          <button
+                            onClick={() =>
+                              handleUpdateQuantity(item, item.quantity - 1)
+                            }
+                            aria-label="Decrease quantity"
+                          >
+                            <Minus size={13} />
+                          </button>
+
+                          <strong>{item.quantity}</strong>
+
+                          <button
+                            onClick={() =>
+                              handleUpdateQuantity(item, item.quantity + 1)
+                            }
+                            aria-label="Increase quantity"
+                          >
+                            <Plus size={13} />
+                          </button>
+                        </div>
+
+                        <button
+                          className="remove-item-button"
+                          onClick={() =>
+                            handleRemoveItem(item.cart_item_id)
+                          }
+                          aria-label={`Remove ${item.name}`}
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <button
+                  className="clear-cart-button"
+                  onClick={handleClearCart}
+                >
+                  <Trash2 size={15} />
+                  Clear cart
+                </button>
+
+                <div className="cart-summary">
+                  <div>
+                    <span>Total items</span>
+                    <strong>{cart.item_count}</strong>
+                  </div>
+
+                  <div>
+                    <span>Subtotal</span>
+                    <strong>₹{cart.subtotal}</strong>
+                  </div>
+
+                  <div>
+                    <span>Saved budget</span>
+                    <strong>₹{cart.budget}</strong>
+                  </div>
+
+                  <div>
+                    <span>Remaining budget</span>
+                    <strong>₹{cart.remaining_budget}</strong>
+                  </div>
+
+                  <div className="cart-total">
+                    <span>Order total</span>
+                    <strong>₹{cart.subtotal}</strong>
+                  </div>
+                </div>
+
+                {!orderPreview && (
+                  <button
+                    className="primary-button full-button checkout-preview-button"
+                    onClick={handlePreviewOrder}
+                    disabled={orderLoading}
+                  >
+                    {orderLoading ? "Preparing preview..." : "Preview order"}
+                    <ArrowRight size={17} />
+                  </button>
+                )}
+
+                {orderPreview && (
+                  <div className="order-preview-card">
+                    <span className="eyebrow">REVIEW BEFORE CONFIRMING</span>
+                    <h3>Order preview</h3>
+                    <p className="order-preview-restaurant">
+                      {orderPreview.restaurant}
+                    </p>
+
+                    <div className="order-preview-items">
+                      {(orderPreview.items || []).map((item) => (
+                        <div className="order-preview-item" key={item.dish_id}>
+                          <span>
+                            {item.name} × {item.quantity}
+                          </span>
+                          <strong>₹{item.line_total}</strong>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="order-preview-total">
+                      <span>Subtotal</span>
+                      <strong>₹{orderPreview.subtotal}</strong>
+                    </div>
+                    <div className="order-preview-budget">
+                      <span>Budget</span>
+                      <span>₹{orderPreview.budget}</span>
+                    </div>
+                    <p className="order-expiry-note">
+                      Confirmation expires in {Math.floor(
+                        (orderPreview.expires_in_seconds || 300) / 60
+                      )} minutes. Any cart change requires a new preview.
+                    </p>
+
+                    {orderPreview.high_value_confirmation_required && (
+                      <label className="high-value-confirm">
+                        <input
+                          type="checkbox"
+                          checked={confirmHighValue}
+                          onChange={(event) =>
+                            setConfirmHighValue(event.target.checked)
+                          }
+                        />
+                        I explicitly approve this order above ₹2,000.
+                      </label>
+                    )}
+
+                    <button
+                      className="primary-button full-button"
+                      onClick={handlePlaceOrder}
+                      disabled={
+                        orderLoading ||
+                        (orderPreview.high_value_confirmation_required &&
+                          !confirmHighValue)
+                      }
+                    >
+                      {orderLoading ? "Placing order..." : "Confirm and place order"}
+                    </button>
+                    <button
+                      className="secondary-button full-button order-back-button"
+                      onClick={() => {
+                        setOrderPreview(null);
+                        setConfirmHighValue(false);
+                        setOrderError("");
+                      }}
+                      disabled={orderLoading}
+                    >
+                      Back to cart
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+
+            {orderError && <p className="error-message">{orderError}</p>}
+
+            {orderSuccess && (
+              <div className="order-success-card">
+                <div className="order-success-icon">✓</div>
+                <span className="eyebrow">ORDER UPDATE</span>
+                <h3>
+                  {orderSuccess.status === "CANCELLED"
+                    ? "Order cancelled"
+                    : "Order placed successfully!"}
+                </h3>
+                <p>Order #{orderSuccess.order_id}</p>
+                <div className="order-status-line">
+                  <span>Status</span>
+                  <strong>{orderSuccess.status}</strong>
+                </div>
+                <div className="order-status-line">
+                  <span>Total</span>
+                  <strong>₹{orderSuccess.total_amount}</strong>
+                </div>
+                <button
+                  className="secondary-button full-button"
+                  onClick={() => handleTrackOrder(orderSuccess.order_id)}
+                  disabled={orderLoading}
+                >
+                  Refresh order status
+                </button>
+              </div>
+            )}
+
+            {trackingOrder && (
+              <div className="order-tracking-card">
+                <span className="eyebrow">LIVE ORDER DETAILS</span>
+                <h3>Order #{trackingOrder.order_id}</h3>
+                <p>{trackingOrder.restaurant_name}</p>
+                <div className="order-status-line">
+                  <span>Current status</span>
+                  <strong>{trackingOrder.status}</strong>
+                </div>
+                <div className="order-status-line">
+                  <span>Order total</span>
+                  <strong>₹{trackingOrder.total_amount}</strong>
+                </div>
+                {(trackingOrder.status === "PLACED" ||
+                  trackingOrder.status === "ACCEPTED") && (
+                  <button
+                    className="cancel-order-button"
+                    onClick={() => handleCancelOrder(trackingOrder.order_id)}
+                    disabled={orderLoading}
+                  >
+                    Cancel this order
+                  </button>
+                )}
+              </div>
+            )}
+
+            <button
+              className="secondary-button full-button order-history-button"
+              onClick={handleFetchOrders}
+              disabled={ordersLoading}
+            >
+              {ordersLoading ? "Loading orders..." : "View order history"}
+            </button>
+
+            {ordersOpen && (
+              <div className="order-history-card">
+                <div className="order-history-heading">
+                  <h3>Order history</h3>
+                  <button
+                    className="close-menu-button"
+                    onClick={() => setOrdersOpen(false)}
+                    aria-label="Close order history"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+
+                {ordersLoading && <p>Loading your orders...</p>}
+                {!ordersLoading && orders.length === 0 && (
+                  <p>You haven't placed any orders yet.</p>
+                )}
+                {!ordersLoading &&
+                  orders.map((order) => (
+                    <div className="order-history-item" key={order.order_id}>
+                      <div>
+                        <strong>Order #{order.order_id}</strong>
+                        <span>{order.restaurant_name}</span>
+                        <span>{order.status} · ₹{order.total_amount}</span>
+                      </div>
+                      <button
+                        className="add-cart-button"
+                        onClick={() => handleTrackOrder(order.order_id)}
+                        disabled={orderLoading}
+                      >
+                        Track
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </aside>
+        </div>
+      )}
+      <footer>
+        <div className="brand">
+          <UtensilsCrossed size={20} />
+          <span>
+            Twiggy<span className="brand-accent">Genie</span>
+          </span>
+        </div>
+
+        <p>Good food. Smart choices. Powered by AI.</p>
+      </footer>
+    </div>
+  );
+}
+
+export default App;
