@@ -43,7 +43,18 @@ function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [userProfile, setUserProfile] = useState(null);
+  const [chatMessages, setChatMessages] = useState([
+  {
+    role: "assistant",
+    content:
+      "Hey! I'm your Twiggy Genie. Tell me what you're craving, your budget, or any food preferences. I can find restaurants and add dishes directly to your cart! 🍕",
+  },
+]);
 
+const [chatInput, setChatInput] = useState("");
+const [chatLoading, setChatLoading] = useState(false);
+const [conversationId, setConversationId] = useState(null);
+const [chatError, setChatError] = useState("");
   const [restaurants, setRestaurants] = useState([]);
   const [restaurantLoading, setRestaurantLoading] = useState(false);
   const [restaurantError, setRestaurantError] = useState("");
@@ -282,6 +293,15 @@ function App() {
       setError("");
       setPassword("");
       setAuthMode("login");
+      setChatMessages([
+  {
+    role: "assistant",
+    content: "Hey! I'm your Twiggy Genie. What would you like to eat today? 🍕",
+  },
+]);
+setChatInput("");
+setConversationId(null);
+setChatError("");
     }
   };
 
@@ -335,6 +355,66 @@ function App() {
       setCartOpen(true);
     }
   };
+
+const handleSendMessage = async (event) => {
+  event.preventDefault();
+
+  const message = chatInput.trim();
+
+  if (!message || chatLoading || !token) return;
+
+  setChatInput("");
+  setChatError("");
+  setChatLoading(true);
+
+  setChatMessages((previous) => [
+    ...previous,
+    { role: "user", content: message },
+  ]);
+
+  try {
+    const response = await fetch(`${API_URL}/api/chat`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        message,
+        conversation_id: conversationId,
+      }),
+    });
+
+    const data = await readResponse(response);
+
+    setConversationId(data.conversation_id);
+
+    setChatMessages((previous) => [
+      ...previous,
+      {
+        role: "assistant",
+        content: data.reply || "I'm sorry, I couldn't generate a response.",
+      },
+    ]);
+
+    // The AI may have added dishes through MCP.
+    // Refresh the customer's cart.
+    await fetchCart();
+
+  } catch (err) {
+    setChatError(
+      err.message || "Unable to contact your Genie. Please try again."
+    );
+
+    setChatMessages((previous) => [
+      ...previous,
+      {
+        role: "assistant",
+        content:
+          "Sorry, I encountered a problem. Please try sending your message again.",
+      },
+    ]);
+  } finally {
+    setChatLoading(false);
+  }
+};
 
   const handleUpdateQuantity = async (item, quantity) => {
     setOrderPreview(null);
@@ -552,7 +632,7 @@ function App() {
         <div className="nav-links">
           <a href="#home">Home</a>
           <a href="#restaurants">Restaurants</a>
-          <a href="#genie">Genie AI</a>
+          <a href="#genie-chat">Genie AI</a>
         </div>
 
         <div className="navbar-actions">
@@ -608,7 +688,7 @@ function App() {
                 Explore food <ArrowRight size={18} />
               </a>
 
-              <a href="#genie" className="secondary-button">
+              <a href="#genie-chat" className="secondary-button">
                 Meet your Genie
               </a>
             </div>
@@ -871,6 +951,175 @@ function App() {
             )}
           </div>
         </section>
+        
+<section className="genie-chat-section" id="genie-chat">
+  <div className="section-heading">
+    <span className="eyebrow">
+      <Sparkles size={15} /> YOUR PERSONAL AI ASSISTANT
+    </span>
+    <h2>Talk to your Genie.</h2>
+    <p>
+      Tell us what you want. Your AI Genie can discover restaurants,
+      recommend dishes and add food directly to your cart.
+    </p>
+  </div>
+
+  <div className="genie-chat-card">
+    <div className="genie-chat-header">
+      <div className="genie-chat-avatar">
+        <Sparkles size={23} />
+      </div>
+
+      <div>
+        <h3>Twiggy Genie</h3>
+        <span>AI food ordering assistant</span>
+      </div>
+
+      <div className="genie-online-indicator">
+        <span />
+        Online
+      </div>
+    </div>
+
+    {!loggedIn ? (
+      <div className="genie-chat-login">
+        <Lock size={30} />
+        <h3>Log in to chat with your Genie</h3>
+        <p>
+          Your personal AI assistant needs your account to manage
+          your food preferences and shopping cart.
+        </p>
+        <button
+          className="primary-button"
+          onClick={() =>
+            document.getElementById("genie")?.scrollIntoView({
+              behavior: "smooth",
+            })
+          }
+        >
+          Log in to continue <ArrowRight size={17} />
+        </button>
+      </div>
+    ) : (
+      <>
+        <div className="genie-chat-messages">
+          {chatMessages.map((message, index) => (
+            <div
+              key={index}
+              className={`genie-message ${
+                message.role === "user"
+                  ? "genie-user-message"
+                  : "genie-assistant-message"
+              }`}
+            >
+              {message.role === "assistant" && (
+                <div className="genie-message-avatar">
+                  <Sparkles size={15} />
+                </div>
+              )}
+
+              <div className="genie-message-content">
+                {message.content}
+              </div>
+            </div>
+          ))}
+
+          {chatLoading && (
+            <div className="genie-message genie-assistant-message">
+              <div className="genie-message-avatar">
+                <Sparkles size={15} />
+              </div>
+              <div className="genie-message-content genie-typing">
+                <span />
+                <span />
+                <span />
+                Genie is thinking...
+              </div>
+            </div>
+          )}
+        </div>
+
+        {chatError && (
+          <p className="error-message genie-chat-error">
+            {chatError}
+          </p>
+        )}
+
+        <div className="genie-suggestions">
+          <button
+            type="button"
+            onClick={() =>
+              setChatInput("Find me a good biryani within my budget.")
+            }
+            disabled={chatLoading}
+          >
+            🍛 Find biryani
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setChatInput("Suggest something vegetarian for me.")
+            }
+            disabled={chatLoading}
+          >
+            🥗 Vegetarian food
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setChatInput("Show me popular dishes under ₹200.")
+            }
+            disabled={chatLoading}
+          >
+            💰 Budget meals
+          </button>
+        </div>
+
+        <form
+          className="genie-chat-form"
+          onSubmit={handleSendMessage}
+        >
+          <input
+            type="text"
+            value={chatInput}
+            onChange={(event) => setChatInput(event.target.value)}
+            placeholder="Tell your Genie what you're craving..."
+            maxLength={4000}
+            disabled={chatLoading}
+          />
+
+          <button
+            type="submit"
+            className="genie-send-button"
+            disabled={!chatInput.trim() || chatLoading}
+            aria-label="Send message"
+          >
+            <ArrowRight size={21} />
+          </button>
+        </form>
+
+        <div className="genie-chat-footer">
+          <span>
+            <Lock size={12} /> Your cart is linked to your account
+          </span>
+
+          <button
+            type="button"
+            onClick={() => {
+              setCartOpen(true);
+              fetchCart();
+            }}
+          >
+            <ShoppingBag size={14} />
+            View cart ({cart?.item_count || 0})
+          </button>
+        </div>
+      </>
+    )}
+  </div>
+</section>
 
         <section className="restaurants-section" id="restaurants">
           <div className="section-heading">
