@@ -1196,3 +1196,74 @@ footer p {
     align-items: flex-start;
   }
 }
+
+.navbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.auth-mode-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 20px 0;
+  padding: 5px;
+  border-radius: 12px;
+  background: #f3f4f6;
+}
+
+.auth-mode-switch button {
+  border: none;
+  border-radius: 9px;
+  padding: 11px;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  color: #555;
+}
+
+.auth-mode-switch button.active {
+  background: white;
+  color: #222;
+  font-weight: 700;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+.auth-switch-text {
+  margin-top: 18px;
+  text-align: center;
+  font-size: 14px;
+}
+
+.auth-switch-text button {
+  border: none;
+  background: transparent;
+  color: #e56b36;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.setup-card form {
+  display: flex;
+  flex-direction: column;
+}
+
+.setup-card form label {
+  margin-top: 14px;
+}
+
+.setup-card form .primary-button {
+  margin-top: 22px;
+}
+
+@media (max-width: 600px) {
+  .navbar-actions {
+    gap: 6px;
+  }
+
+  .navbar-actions .secondary-button {
+    padding: 9px;
+  }
+}

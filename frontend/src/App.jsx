@@ -1,5 +1,5 @@
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   UtensilsCrossed,
   ShoppingBag,
@@ -15,13 +15,26 @@ import {
   Plus,
   Minus,
   Trash2,
+  User,
+  LogOut,
+  Lock,
+  Mail,
 } from "lucide-react";
 import "./App.css";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 
 function App() {
-  const [token, setToken] = useState("");
+  const [token, setToken] = useState(
+    () => localStorage.getItem("twiggy_token") || ""
+  );
+
+  const [authMode, setAuthMode] = useState("login");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [address, setAddress] = useState("");
+  const [allergens, setAllergens] = useState("");
+
   const [city, setCity] = useState("Hyderabad");
   const [budget, setBudget] = useState(500);
   const [diet, setDiet] = useState("veg");
@@ -57,8 +70,8 @@ function App() {
   const [ordersLoading, setOrdersLoading] = useState(false);
   const [trackingOrder, setTrackingOrder] = useState(null);
 
-  const authHeaders = () => ({
-    Authorization: `Bearer ${token.trim()}`,
+  const authHeaders = (authToken = token) => ({
+    Authorization: `Bearer ${authToken}`,
     "Content-Type": "application/json",
   });
 
@@ -76,13 +89,13 @@ function App() {
     return data;
   };
 
-  const fetchCart = async () => {
+  const fetchCart = async (authToken = token) => {
     setCartLoading(true);
     setCartError("");
 
     try {
       const response = await fetch(`${API_URL}/api/cart`, {
-        headers: authHeaders(),
+        headers: authHeaders(authToken),
       });
 
       const data = await readResponse(response);
@@ -94,37 +107,11 @@ function App() {
     }
   };
 
-  const handleContinue = async () => {
-    setLoading(true);
-    setError("");
-    setRestaurantError("");
-    setRestaurants([]);
-    setLoggedIn(false);
-    setUserProfile(null);
-    setSelectedRestaurant(null);
-
-    try {
-      const response = await fetch(`${API_URL}/api/me`, {
-        headers: authHeaders(),
-      });
-
-      const data = await readResponse(response);
-
-      setUserProfile(data);
-      setLoggedIn(true);
-
-      await Promise.all([
-        fetchRestaurants(data.city),
-        fetchCart(),
-      ]);
-    } catch (err) {
-      setError(err.message || "Unable to connect to Twiggy Genie backend.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchRestaurants = async (selectedCity = city) => {
+  const fetchRestaurants = async (
+    selectedCity = city,
+    authToken = token,
+    maxBudget = budget
+  ) => {
     setRestaurantLoading(true);
     setRestaurantError("");
     setRestaurants([]);
@@ -133,13 +120,13 @@ function App() {
     try {
       const params = new URLSearchParams({
         city: selectedCity,
-        max_dish_price: String(budget),
+        max_dish_price: String(maxBudget),
       });
 
       const response = await fetch(
         `${API_URL}/api/restaurants?${params.toString()}`,
         {
-          headers: authHeaders(),
+          headers: authHeaders(authToken),
         }
       );
 
@@ -149,6 +136,152 @@ function App() {
       setRestaurantError(err.message || "Unable to load restaurants.");
     } finally {
       setRestaurantLoading(false);
+    }
+  };
+
+  const handleContinue = async () => {
+    if (!token) return;
+
+    setLoading(true);
+    setError("");
+
+    try {
+      const response = await fetch(`${API_URL}/api/me`, {
+        headers: authHeaders(token),
+      });
+
+      const data = await readResponse(response);
+
+      setUserProfile(data);
+      setLoggedIn(true);
+      setCity(data.city);
+      setBudget(data.budget);
+      setDiet(data.diet);
+      setAddress(data.address || "");
+      setEmail(data.email || "");
+
+      await Promise.all([
+        fetchRestaurants(data.city, token, data.budget),
+        fetchCart(token),
+      ]);
+    } catch (err) {
+      localStorage.removeItem("twiggy_token");
+      setToken("");
+      setLoggedIn(false);
+      setUserProfile(null);
+      setError("Your session has expired. Please log in again.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (token) {
+      handleContinue();
+    }
+    // Restore the existing session once when the application loads.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleAuth = async (event) => {
+    event.preventDefault();
+
+    setLoading(true);
+    setError("");
+    setRestaurantError("");
+
+    try {
+      const isSignup = authMode === "signup";
+
+      const endpoint = isSignup
+        ? "/api/auth/signup"
+        : "/api/auth/login";
+
+      const payload = {
+        email: email.trim(),
+        password,
+      };
+
+      if (isSignup) {
+        payload.address = address.trim();
+        payload.diet = diet;
+        payload.allergens = allergens
+          .split(",")
+          .map((item) => item.trim())
+          .filter(Boolean);
+        payload.city = city.trim();
+        payload.budget = Number(budget);
+      }
+
+      const response = await fetch(`${API_URL}${endpoint}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const authData = await readResponse(response);
+      const newToken = authData.access_token;
+
+      localStorage.setItem("twiggy_token", newToken);
+      setToken(newToken);
+
+      const profileResponse = await fetch(`${API_URL}/api/me`, {
+        headers: authHeaders(newToken),
+      });
+
+      const profile = await readResponse(profileResponse);
+
+      setUserProfile(profile);
+      setLoggedIn(true);
+      setCity(profile.city);
+      setBudget(profile.budget);
+      setDiet(profile.diet);
+      setAddress(profile.address || "");
+      setEmail(profile.email || "");
+      setPassword("");
+      setAllergens((profile.allergens || []).join(", "));
+
+      await Promise.all([
+        fetchRestaurants(profile.city, newToken, profile.budget),
+        fetchCart(newToken),
+      ]);
+    } catch (err) {
+      setError(err.message || "Unable to authenticate. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      if (token) {
+        await fetch(`${API_URL}/api/auth/logout`, {
+          method: "POST",
+          headers: authHeaders(token),
+        });
+      }
+    } catch (err) {
+      console.error("Logout request failed:", err);
+    } finally {
+      localStorage.removeItem("twiggy_token");
+      setToken("");
+      setLoggedIn(false);
+      setUserProfile(null);
+      setRestaurants([]);
+      setCart(null);
+      setOrders([]);
+      setSelectedRestaurant(null);
+      setMenu([]);
+      setCartOpen(false);
+      setOrdersOpen(false);
+      setTrackingOrder(null);
+      setOrderPreview(null);
+      setOrderSuccess(null);
+      setError("");
+      setPassword("");
+      setAuthMode("login");
     }
   };
 
@@ -206,6 +339,7 @@ function App() {
   const handleUpdateQuantity = async (item, quantity) => {
     setOrderPreview(null);
     setOrderError("");
+
     if (quantity < 1) {
       return handleRemoveItem(item.cart_item_id);
     }
@@ -303,7 +437,9 @@ function App() {
       orderPreview.high_value_confirmation_required &&
       !confirmHighValue
     ) {
-      setOrderError("Please confirm that you want to place this order above ₹2,000.");
+      setOrderError(
+        "Please confirm that you want to place this order above ₹2,000."
+      );
       return;
     }
 
@@ -419,22 +555,35 @@ function App() {
           <a href="#genie">Genie AI</a>
         </div>
 
-        <button
-          className="cart-button"
-          onClick={() => {
-            if (loggedIn) {
-              setCartOpen(true);
-              fetchCart();
-            } else {
-              document.getElementById("genie")?.scrollIntoView({
-                behavior: "smooth",
-              });
-            }
-          }}
-        >
-          <ShoppingBag size={18} />
-          Cart ({cart?.item_count || 0})
-        </button>
+        <div className="navbar-actions">
+          {loggedIn && (
+            <button
+              className="secondary-button"
+              onClick={handleLogout}
+              title="Log out"
+            >
+              <LogOut size={17} />
+              Logout
+            </button>
+          )}
+
+          <button
+            className="cart-button"
+            onClick={() => {
+              if (loggedIn) {
+                setCartOpen(true);
+                fetchCart();
+              } else {
+                document.getElementById("genie")?.scrollIntoView({
+                  behavior: "smooth",
+                });
+              }
+            }}
+          >
+            <ShoppingBag size={18} />
+            Cart ({cart?.item_count || 0})
+          </button>
+        </div>
       </header>
 
       <main>
@@ -500,79 +649,225 @@ function App() {
 
         <section className="login-section" id="genie">
           <div className="section-heading">
-            <span className="eyebrow">GET STARTED</span>
-            <h2>Meet your Genie</h2>
-            <p>Connect your account to begin ordering.</p>
+            <span className="eyebrow">
+              {loggedIn ? "YOUR ACCOUNT" : "GET STARTED"}
+            </span>
+            <h2>{loggedIn ? "Welcome to Twiggy Genie" : "Meet your Genie"}</h2>
+            <p>
+              {loggedIn
+                ? "Your personal food preferences and account."
+                : "Create an account or log in to start ordering."}
+            </p>
           </div>
 
           <div className="setup-card">
-            <div className="setup-icon">
-              <MessageCircle size={25} />
-            </div>
+            {loggedIn && userProfile ? (
+              <>
+                <div className="setup-icon">
+                  <User size={25} />
+                </div>
 
-            <h3>Personalise your experience</h3>
+                <h3>Your profile</h3>
 
-            <label>Evaluation token</label>
-            <input
-              type="password"
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              placeholder="Paste your API evaluation token"
-            />
+                <div className="success-message">
+                  <strong>Successfully connected!</strong>
+                  <p>Welcome, {userProfile.email}.</p>
+                  <p>Delivery address: {userProfile.address || "Not provided"}</p>
+                  <p>City: {userProfile.city}</p>
+                  <p>Diet: {userProfile.diet}</p>
+                  <p>
+                    Allergens:{" "}
+                    {userProfile.allergens?.length
+                      ? userProfile.allergens.join(", ")
+                      : "None specified"}
+                  </p>
+                  <p>Default budget: ₹{userProfile.budget}</p>
+                </div>
 
-            <label>Your city</label>
-            <div className="input-with-icon">
-              <MapPin size={18} />
-              <input
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-              />
-            </div>
+                <button
+                  className="secondary-button full-button"
+                  onClick={handleLogout}
+                >
+                  <LogOut size={17} />
+                  Log out
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="setup-icon">
+                  <MessageCircle size={25} />
+                </div>
 
-            <label>Food preference</label>
-            <select
-              value={diet}
-              onChange={(e) => setDiet(e.target.value)}
-            >
-              <option value="veg">Vegetarian</option>
-              <option value="jain">Jain</option>
-              <option value="eggetarian">Eggetarian</option>
-              <option value="nonveg">Non-vegetarian</option>
-            </select>
+                <h3>
+                  {authMode === "signup"
+                    ? "Create your account"
+                    : "Welcome back"}
+                </h3>
 
-            <label>Maximum dish price (₹)</label>
-            <input
-              type="number"
-              min="1"
-              value={budget}
-              onChange={(e) => setBudget(Number(e.target.value))}
-            />
+                <div className="auth-mode-switch">
+                  <button
+                    type="button"
+                    className={authMode === "login" ? "active" : ""}
+                    onClick={() => {
+                      setAuthMode("login");
+                      setError("");
+                    }}
+                  >
+                    Log in
+                  </button>
 
-            <button
-              className="primary-button full-button"
-              onClick={handleContinue}
-              disabled={!token.trim() || loading || budget <= 0}
-            >
-              {loading ? (
-                "Connecting..."
-              ) : (
-                <>
-                  Continue to Twiggy Genie
-                  <ArrowRight size={18} />
-                </>
-              )}
-            </button>
+                  <button
+                    type="button"
+                    className={authMode === "signup" ? "active" : ""}
+                    onClick={() => {
+                      setAuthMode("signup");
+                      setError("");
+                    }}
+                  >
+                    Sign up
+                  </button>
+                </div>
 
-            {error && <p className="error-message">{error}</p>}
+                <form onSubmit={handleAuth}>
+                  <label htmlFor="auth-email">Email address</label>
+                  <div className="input-with-icon">
+                    <Mail size={18} />
+                    <input
+                      id="auth-email"
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@example.com"
+                      autoComplete="email"
+                      required
+                    />
+                  </div>
 
-            {loggedIn && userProfile && (
-              <div className="success-message">
-                <strong>Successfully connected!</strong>
-                <p>Welcome to Twiggy Genie.</p>
-                <p>City: {userProfile.city}</p>
-                <p>Diet: {userProfile.diet}</p>
-                <p>Saved budget: ₹{userProfile.budget}</p>
-              </div>
+                  <label htmlFor="auth-password">Password</label>
+                  <div className="input-with-icon">
+                    <Lock size={18} />
+                    <input
+                      id="auth-password"
+                      type="password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Enter your password"
+                      autoComplete={
+                        authMode === "signup"
+                          ? "new-password"
+                          : "current-password"
+                      }
+                      minLength={authMode === "signup" ? 8 : undefined}
+                      required
+                    />
+                  </div>
+
+                  {authMode === "signup" && (
+                    <>
+                      <label htmlFor="auth-address">Delivery address</label>
+                      <div className="input-with-icon">
+                        <MapPin size={18} />
+                        <input
+                          id="auth-address"
+                          value={address}
+                          onChange={(e) => setAddress(e.target.value)}
+                          placeholder="House number, street, area"
+                          required
+                          minLength={5}
+                          maxLength={500}
+                        />
+                      </div>
+
+                      <label htmlFor="auth-city">Your city</label>
+                      <input
+                        id="auth-city"
+                        value={city}
+                        onChange={(e) => setCity(e.target.value)}
+                        placeholder="Enter your city"
+                        required
+                        minLength={2}
+                        maxLength={80}
+                      />
+
+                      <label htmlFor="auth-diet">Food preference</label>
+                      <select
+                        id="auth-diet"
+                        value={diet}
+                        onChange={(e) => setDiet(e.target.value)}
+                      >
+                        <option value="veg">Vegetarian</option>
+                        <option value="jain">Jain</option>
+                        <option value="eggetarian">Eggetarian</option>
+                        <option value="nonveg">Non-vegetarian</option>
+                      </select>
+
+                      <label htmlFor="auth-allergens">
+                        Allergens (comma-separated)
+                      </label>
+                      <input
+                        id="auth-allergens"
+                        value={allergens}
+                        onChange={(e) => setAllergens(e.target.value)}
+                        placeholder="e.g. peanuts, dairy"
+                      />
+
+                      <label htmlFor="auth-budget">
+                        Default budget (₹)
+                      </label>
+                      <input
+                        id="auth-budget"
+                        type="number"
+                        min="1"
+                        max="100000"
+                        value={budget}
+                        onChange={(e) => setBudget(Number(e.target.value))}
+                        required
+                      />
+                    </>
+                  )}
+
+                  <button
+                    type="submit"
+                    className="primary-button full-button"
+                    disabled={
+                      loading ||
+                      !email.trim() ||
+                      !password ||
+                      (authMode === "signup" &&
+                        (!address.trim() ||
+                          !city.trim() ||
+                          budget < 1 ||
+                          budget > 100000))
+                    }
+                  >
+                    {loading
+                      ? "Please wait..."
+                      : authMode === "signup"
+                        ? "Create account"
+                        : "Log in"}
+                    {!loading && <ArrowRight size={18} />}
+                  </button>
+                </form>
+
+                {error && <p className="error-message">{error}</p>}
+
+                <p className="auth-switch-text">
+                  {authMode === "signup"
+                    ? "Already have an account?"
+                    : "New to Twiggy Genie?"}{" "}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode(
+                        authMode === "signup" ? "login" : "signup"
+                      );
+                      setError("");
+                    }}
+                  >
+                    {authMode === "signup" ? "Log in" : "Create an account"}
+                  </button>
+                </p>
+              </>
             )}
           </div>
         </section>
@@ -597,7 +892,9 @@ function App() {
 
               <button
                 className="secondary-button"
-                onClick={() => fetchRestaurants(userProfile?.city)}
+                onClick={() =>
+                  fetchRestaurants(userProfile?.city, token, budget)
+                }
                 disabled={restaurantLoading}
               >
                 <Search size={17} />
@@ -610,7 +907,7 @@ function App() {
             <div className="discovery-placeholder">
               <Search size={30} />
               <h3>Your food adventure starts here</h3>
-              <p>Connect your account above to discover restaurants.</p>
+              <p>Log in or create an account above to discover restaurants.</p>
             </div>
           )}
 
@@ -981,7 +1278,9 @@ function App() {
                           !confirmHighValue)
                       }
                     >
-                      {orderLoading ? "Placing order..." : "Confirm and place order"}
+                      {orderLoading
+                        ? "Placing order..."
+                        : "Confirm and place order"}
                     </button>
                     <button
                       className="secondary-button full-button order-back-button"
@@ -1086,7 +1385,9 @@ function App() {
                       <div>
                         <strong>Order #{order.order_id}</strong>
                         <span>{order.restaurant_name}</span>
-                        <span>{order.status} · ₹{order.total_amount}</span>
+                        <span>
+                          {order.status} · ₹{order.total_amount}
+                        </span>
                       </div>
                       <button
                         className="add-cart-button"
@@ -1102,6 +1403,7 @@ function App() {
           </aside>
         </div>
       )}
+
       <footer>
         <div className="brand">
           <UtensilsCrossed size={20} />
