@@ -182,7 +182,7 @@ Authenticated requests use a bearer token:
 Authorization: Bearer <access_token>
 ```
 
-Do not publish real access tokens or credentials.
+
 
 ## MCP tools
 
