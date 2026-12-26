@@ -24,6 +24,20 @@ import "./App.css";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 
+// Twiggy Genie is an India-focused food-ordering demo. Use Hyderabad as the
+// default delivery reference point instead of the developer/tester's device address.
+const INDIA_DEMO_LOCATION = {
+  lat: 17.385,
+  lng: 78.4867,
+  source: "india-demo-default",
+};
+
+const isLocationInIndia = (lat, lng) =>
+  Number.isFinite(lat) &&
+  Number.isFinite(lng) &&
+  lat >= 6.5 && lat <= 37.5 &&
+  lng >= 68.0 && lng <= 98.0;
+
 function App() {
   const [token, setToken] = useState(
     () => localStorage.getItem("twiggy_token") || ""
@@ -38,6 +52,14 @@ function App() {
   const [city, setCity] = useState("Hyderabad");
   const [budget, setBudget] = useState(500);
   const [diet, setDiet] = useState("veg");
+  const [deliveryCoords, setDeliveryCoords] = useState(INDIA_DEMO_LOCATION);
+  const [locationLoading, setLocationLoading] = useState(false);
+  const [locationStatus, setLocationStatus] = useState("");
+  const [cuisineFilter, setCuisineFilter] = useState("");
+  const [maxDishPrice, setMaxDishPrice] = useState(500);
+  const [minRestaurantRating, setMinRestaurantRating] = useState("");
+  const [maxEta, setMaxEta] = useState("");
+  const [dietSaving, setDietSaving] = useState(false);
 
   const [loggedIn, setLoggedIn] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -121,7 +143,8 @@ const [chatError, setChatError] = useState("");
   const fetchRestaurants = async (
     selectedCity = city,
     authToken = token,
-    maxBudget = budget
+    maxPrice = maxDishPrice,
+    coordinates = deliveryCoords
   ) => {
     setRestaurantLoading(true);
     setRestaurantError("");
@@ -131,14 +154,22 @@ const [chatError, setChatError] = useState("");
     try {
       const params = new URLSearchParams({
         city: selectedCity,
-        max_dish_price: String(maxBudget),
+        max_dish_price: String(maxPrice),
       });
+
+      if (cuisineFilter.trim()) params.set("cuisine", cuisineFilter.trim());
+      if (minRestaurantRating) {
+        params.set("min_restaurant_rating", minRestaurantRating);
+      }
+      if (maxEta && coordinates) params.set("max_eta", maxEta);
+      if (coordinates?.lat != null && coordinates?.lng != null) {
+        params.set("delivery_lat", String(coordinates.lat));
+        params.set("delivery_lng", String(coordinates.lng));
+      }
 
       const response = await fetch(
         `${API_URL}/api/restaurants?${params.toString()}`,
-        {
-          headers: authHeaders(authToken),
-        }
+        { headers: authHeaders(authToken) }
       );
 
       const data = await readResponse(response);
@@ -149,6 +180,81 @@ const [chatError, setChatError] = useState("");
       setRestaurantLoading(false);
     }
   };
+
+  const handleUseCurrentLocation = () => {
+    if (!navigator.geolocation) {
+      setLocationStatus("Location is not supported by this browser.");
+      return;
+    }
+
+    setLocationLoading(true);
+    setLocationStatus("Waiting for location permission...");
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const latitude = position.coords.latitude;
+        const longitude = position.coords.longitude;
+
+        // This demo only serves Indian restaurants. Never use a UK or other
+        // overseas device location to calculate delivery distance or ETA.
+        if (!isLocationInIndia(latitude, longitude)) {
+          setDeliveryCoords(INDIA_DEMO_LOCATION);
+          setLocationStatus(
+            "Your device is outside India. Using Hyderabad, India for this demo's delivery estimates."
+          );
+          setLocationLoading(false);
+          fetchRestaurants(city, token, maxDishPrice, INDIA_DEMO_LOCATION);
+          return;
+        }
+
+        const coordinates = {
+          lat: latitude,
+          lng: longitude,
+          source: "device-location-india",
+        };
+        setDeliveryCoords(coordinates);
+        setLocationStatus("Using your current location in India for delivery estimates.");
+        setLocationLoading(false);
+        fetchRestaurants(city, token, maxDishPrice, coordinates);
+      },
+      (geoError) => {
+        const message = geoError.code === 1
+          ? "Location permission was denied. Your saved delivery address is still available."
+          : "Could not determine your location. Your saved delivery address is still available.";
+        setLocationStatus(message);
+        setLocationLoading(false);
+      },
+      { enableHighAccuracy: false, timeout: 12000, maximumAge: 300000 }
+    );
+  };
+
+  const handleDietFilterChange = async (nextDiet) => {
+    const previousDiet = diet;
+    setDiet(nextDiet);
+    setDietSaving(true);
+    setRestaurantError("");
+    try {
+      const response = await fetch(`${API_URL}/api/me`, {
+        method: "PATCH",
+        headers: authHeaders(),
+        body: JSON.stringify({
+          address: userProfile?.address || address || "",
+          diet: nextDiet,
+          allergens: userProfile?.allergens || [],
+          city: userProfile?.city || city,
+          budget: userProfile?.budget || budget,
+        }),
+      });
+      const updatedProfile = await readResponse(response);
+      setUserProfile(updatedProfile);
+      await fetchRestaurants(city, token, maxDishPrice, deliveryCoords);
+    } catch (err) {
+      setDiet(previousDiet);
+      setRestaurantError(err.message || "Could not update dietary preference.");
+    } finally {
+      setDietSaving(false);
+    }
+  };
+
 
   const handleContinue = async () => {
     if (!token) return;
@@ -170,9 +276,18 @@ const [chatError, setChatError] = useState("");
       setDiet(data.diet);
       setAddress(data.address || "");
       setEmail(data.email || "");
+      setMaxDishPrice(data.budget);
+
+      // Keep the demo anchored in India, regardless of the tester's saved
+      // account address (which may be outside India).
+      const coordinates = INDIA_DEMO_LOCATION;
+      setDeliveryCoords(coordinates);
+      setLocationStatus(
+        "Using Hyderabad, India as the demo delivery location."
+      );
 
       await Promise.all([
-        fetchRestaurants(data.city, token, data.budget),
+        fetchRestaurants(data.city, token, data.budget, coordinates),
         fetchCart(token),
       ]);
     } catch (err) {
@@ -253,9 +368,18 @@ const [chatError, setChatError] = useState("");
       setEmail(profile.email || "");
       setPassword("");
       setAllergens((profile.allergens || []).join(", "));
+      setMaxDishPrice(profile.budget);
+
+      // Do not geocode the account address: Twiggy Genie is an India-focused
+      // demo and must not use an overseas login address for delivery ETAs.
+      const coordinates = INDIA_DEMO_LOCATION;
+      setDeliveryCoords(coordinates);
+      setLocationStatus(
+        "Using Hyderabad, India as the demo delivery location."
+      );
 
       await Promise.all([
-        fetchRestaurants(profile.city, newToken, profile.budget),
+        fetchRestaurants(profile.city, newToken, profile.budget, coordinates),
         fetchCart(newToken),
       ]);
     } catch (err) {
@@ -280,6 +404,8 @@ const [chatError, setChatError] = useState("");
       setToken("");
       setLoggedIn(false);
       setUserProfile(null);
+      setDeliveryCoords(INDIA_DEMO_LOCATION);
+      setLocationStatus("");
       setRestaurants([]);
       setCart(null);
       setOrders([]);
@@ -322,6 +448,10 @@ setChatError("");
       );
 
       const data = await readResponse(response);
+      setSelectedRestaurant((current) => ({
+        ...current,
+        is_open: data.is_open,
+      }));
       setMenu(data.dishes || []);
     } catch (err) {
       setMenuError(err.message || "Unable to load this menu.");
@@ -331,6 +461,10 @@ setChatError("");
   };
 
   const handleAddToCart = async (dish) => {
+    if (selectedRestaurant?.is_open === false) {
+      setCartError("This restaurant is currently closed and cannot accept orders.");
+      return;
+    }
     setOrderPreview(null);
     setOrderError("");
     setCartError("");
@@ -485,6 +619,36 @@ const handleSendMessage = async (event) => {
     }
   };
 
+  // Reuse the same prep-time + distance-based ETA shown on restaurant cards.
+  // The order API currently returns lifecycle/payment details, so preserve this
+  // estimate on the frontend when creating and refreshing an order.
+  const getEstimatedDeliveryMinutes = (restaurantName) => {
+    const target = String(restaurantName || "").trim().toLowerCase();
+    if (!target) return selectedRestaurant?.delivery_eta_minutes ?? null;
+
+    const match = restaurants.find(
+      (restaurant) =>
+        String(restaurant.name || "").trim().toLowerCase() === target
+    );
+
+    return (
+      match?.delivery_eta_minutes ??
+      (selectedRestaurant &&
+      String(selectedRestaurant.name || "").trim().toLowerCase() === target
+        ? selectedRestaurant.delivery_eta_minutes
+        : null)
+    );
+  };
+
+  const withOrderEta = (order, fallbackEta = null) => ({
+    ...order,
+    estimated_delivery_minutes:
+      order?.estimated_delivery_minutes ??
+      order?.delivery_eta_minutes ??
+      fallbackEta ??
+      getEstimatedDeliveryMinutes(order?.restaurant_name || order?.restaurant),
+  });
+
   const handlePreviewOrder = async () => {
     setOrderLoading(true);
     setOrderError("");
@@ -498,7 +662,9 @@ const handleSendMessage = async (event) => {
       });
 
       const data = await readResponse(response);
-      setOrderPreview(data);
+      setOrderPreview(
+        withOrderEta(data, getEstimatedDeliveryMinutes(data.restaurant))
+      );
     } catch (err) {
       setOrderPreview(null);
       setOrderError(err.message || "Unable to preview your order.");
@@ -537,10 +703,15 @@ const handleSendMessage = async (event) => {
       });
 
       const data = await readResponse(response);
-      setOrderSuccess(data);
+      const orderWithEta = withOrderEta(
+        data,
+        orderPreview.estimated_delivery_minutes ??
+          getEstimatedDeliveryMinutes(orderPreview.restaurant)
+      );
+      setOrderSuccess(orderWithEta);
       setOrderPreview(null);
       setConfirmHighValue(false);
-      setTrackingOrder(data);
+      setTrackingOrder(orderWithEta);
       await fetchCart();
     } catch (err) {
       setOrderError(err.message || "Unable to place your order.");
@@ -579,9 +750,34 @@ const handleSendMessage = async (event) => {
       );
 
       const data = await readResponse(response);
-      setTrackingOrder(data);
+      setTrackingOrder(withOrderEta(data));
     } catch (err) {
       setOrderError(err.message || "Unable to track this order.");
+    } finally {
+      setOrderLoading(false);
+    }
+  };
+
+  const handleSimulateNextStatus = async (orderId) => {
+    setOrderLoading(true);
+    setOrderError("");
+    try {
+      const response = await fetch(
+        `${API_URL}/api/orders/${encodeURIComponent(orderId)}/simulate-next-status`,
+        { method: "POST", headers: authHeaders() }
+      );
+      const data = await readResponse(response);
+      const orderWithEta = withOrderEta(
+        data,
+        trackingOrder?.estimated_delivery_minutes
+      );
+      setTrackingOrder(orderWithEta);
+      setOrderSuccess(orderWithEta);
+      setOrders((previous) => previous.map((order) =>
+        order.order_id === data.order_id ? { ...order, ...orderWithEta } : order
+      ));
+    } catch (err) {
+      setOrderError(err.message || "Unable to advance the demo order status.");
     } finally {
       setOrderLoading(false);
     }
@@ -607,8 +803,12 @@ const handleSendMessage = async (event) => {
       );
 
       const data = await readResponse(response);
-      setTrackingOrder(data);
-      setOrderSuccess(data);
+      const orderWithEta = withOrderEta(
+        data,
+        trackingOrder?.estimated_delivery_minutes
+      );
+      setTrackingOrder(orderWithEta);
+      setOrderSuccess(orderWithEta);
       await handleFetchOrders();
     } catch (err) {
       setOrderError(err.message || "Unable to cancel this order.");
@@ -1131,25 +1331,95 @@ const handleSendMessage = async (event) => {
           </div>
 
           {loggedIn && (
-            <div className="discovery-toolbar">
-              <div>
-                <strong>{restaurants.length} restaurants found</strong>
-                <span>
-                  {userProfile?.city} · Maximum dish price ₹{budget}
-                </span>
+            <>
+              <div className="discovery-toolbar">
+                <div>
+                  <strong>{restaurants.length} restaurants found</strong>
+                  <span>
+                    {userProfile?.city} · {deliveryCoords ? "Distance-based delivery estimates enabled" : "Delivery location not yet verified"}
+                  </span>
+                </div>
+                <button
+                  className="secondary-button"
+                  onClick={handleUseCurrentLocation}
+                  disabled={locationLoading}
+                  type="button"
+                >
+                  <MapPin size={17} />
+                  {locationLoading ? "Locating..." : "Use my current location"}
+                </button>
               </div>
 
-              <button
-                className="secondary-button"
-                onClick={() =>
-                  fetchRestaurants(userProfile?.city, token, budget)
-                }
-                disabled={restaurantLoading}
-              >
-                <Search size={17} />
-                Search again
-              </button>
-            </div>
+              <div className="restaurant-filters">
+                <label>
+                  Cuisine
+                  <input
+                    value={cuisineFilter}
+                    onChange={(event) => setCuisineFilter(event.target.value)}
+                    placeholder="Any cuisine"
+                  />
+                </label>
+                <label>
+                  Food preference
+                  <select
+                    value={diet}
+                    onChange={(event) => handleDietFilterChange(event.target.value)}
+                    disabled={dietSaving}
+                  >
+                    <option value="veg">Vegetarian</option>
+                    <option value="jain">Jain</option>
+                    <option value="eggetarian">Eggetarian</option>
+                    <option value="nonveg">Non-vegetarian</option>
+                  </select>
+                </label>
+                <label>
+                  Max dish price (₹)
+                  <input
+                    type="number"
+                    min="1"
+                    value={maxDishPrice}
+                    onChange={(event) => setMaxDishPrice(Math.max(1, Number(event.target.value) || 1))}
+                  />
+                </label>
+                <label>
+                  Minimum rating
+                  <select
+                    value={minRestaurantRating}
+                    onChange={(event) => setMinRestaurantRating(event.target.value)}
+                  >
+                    <option value="">Any rating</option>
+                    <option value="3">3.0+</option>
+                    <option value="3.5">3.5+</option>
+                    <option value="4">4.0+</option>
+                    <option value="4.5">4.5+</option>
+                  </select>
+                </label>
+                <label>
+                  Max delivery time
+                  <select
+                    value={maxEta}
+                    onChange={(event) => setMaxEta(event.target.value)}
+                    disabled={!deliveryCoords}
+                    title={!deliveryCoords ? "Set a delivery location to filter by ETA" : ""}
+                  >
+                    <option value="">Any ETA</option>
+                    <option value="30">30 min</option>
+                    <option value="45">45 min</option>
+                    <option value="60">60 min</option>
+                    <option value="90">90 min</option>
+                  </select>
+                </label>
+                <button
+                  className="primary-button filter-search-button"
+                  onClick={() => fetchRestaurants(userProfile?.city || city, token, maxDishPrice, deliveryCoords)}
+                  disabled={restaurantLoading || dietSaving || maxDishPrice < 1}
+                >
+                  <Search size={17} />
+                  {restaurantLoading ? "Searching..." : "Apply filters"}
+                </button>
+              </div>
+              {locationStatus && <p className="location-status">{locationStatus}</p>}
+            </>
           )}
 
           {!loggedIn && (
@@ -1190,7 +1460,9 @@ const handleSendMessage = async (event) => {
                   <div className="restaurant-icon">
                     <UtensilsCrossed size={25} />
                   </div>
-                  <span className="open-label">Open</span>
+                  <span className={`open-label ${restaurant.is_open ? "" : "closed-label"}`}>
+                    {restaurant.is_open ? "Open" : "Closed"}
+                  </span>
                 </div>
 
                 <h3>{restaurant.name}</h3>
@@ -1230,6 +1502,7 @@ const handleSendMessage = async (event) => {
                 <button
                   className="primary-button full-button"
                   onClick={() => handleViewMenu(restaurant)}
+                  disabled={!restaurant.is_open}
                 >
                   View full menu <ChevronDown size={17} />
                 </button>
@@ -1244,6 +1517,9 @@ const handleSendMessage = async (event) => {
                   <span className="eyebrow">RESTAURANT MENU</span>
                   <h2>{selectedRestaurant.name}</h2>
                   <p>{selectedRestaurant.cuisine}</p>
+                  {selectedRestaurant.is_open === false && (
+                    <p className="error-message">This restaurant is closed and cannot accept orders.</p>
+                  )}
                 </div>
 
                 <button
@@ -1280,6 +1556,7 @@ const handleSendMessage = async (event) => {
                       <button
                         className="add-cart-button"
                         onClick={() => handleAddToCart(dish)}
+                        disabled={selectedRestaurant.is_open === false}
                       >
                         <Plus size={15} />
                         Add
@@ -1495,6 +1772,12 @@ const handleSendMessage = async (event) => {
                       <span>Subtotal</span>
                       <strong>₹{orderPreview.subtotal}</strong>
                     </div>
+                    {orderPreview.estimated_delivery_minutes != null && (
+                      <div className="order-status-line order-eta-line">
+                        <span>Estimated delivery time</span>
+                        <strong>~{orderPreview.estimated_delivery_minutes} min</strong>
+                      </div>
+                    )}
                     <div className="order-preview-budget">
                       <span>Budget</span>
                       <span>₹{orderPreview.budget}</span>
@@ -1556,7 +1839,9 @@ const handleSendMessage = async (event) => {
                 <h3>
                   {orderSuccess.status === "CANCELLED"
                     ? "Order cancelled"
-                    : "Order placed successfully!"}
+                    : orderSuccess.status === "PLACED"
+                      ? "Order placed successfully!"
+                      : "Order status updated"}
                 </h3>
                 <p>Order #{orderSuccess.order_id}</p>
                 <div className="order-status-line">
@@ -1567,6 +1852,12 @@ const handleSendMessage = async (event) => {
                   <span>Total</span>
                   <strong>₹{orderSuccess.total_amount}</strong>
                 </div>
+                {orderSuccess.estimated_delivery_minutes != null && (
+                  <div className="order-status-line order-eta-line">
+                    <span>Estimated delivery time</span>
+                    <strong>~{orderSuccess.estimated_delivery_minutes} min</strong>
+                  </div>
+                )}
                 <button
                   className="secondary-button full-button"
                   onClick={() => handleTrackOrder(orderSuccess.order_id)}
@@ -1590,6 +1881,24 @@ const handleSendMessage = async (event) => {
                   <span>Order total</span>
                   <strong>₹{trackingOrder.total_amount}</strong>
                 </div>
+                {trackingOrder.estimated_delivery_minutes != null && (
+                  <div className="order-status-line order-eta-line">
+                    <span>Estimated delivery time</span>
+                    <strong>~{trackingOrder.estimated_delivery_minutes} min</strong>
+                  </div>
+                )}
+                <div className="order-simulator-note">
+                  Demo order simulator · advance one lifecycle step at a time
+                </div>
+                {!["DELIVERED", "CANCELLED"].includes(trackingOrder.status) && (
+                  <button
+                    className="primary-button full-button simulator-button"
+                    onClick={() => handleSimulateNextStatus(trackingOrder.order_id)}
+                    disabled={orderLoading}
+                  >
+                    {orderLoading ? "Updating status..." : `Advance to next status`}
+                  </button>
+                )}
                 {(trackingOrder.status === "PLACED" ||
                   trackingOrder.status === "ACCEPTED") && (
                   <button
